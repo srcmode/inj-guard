@@ -16,7 +16,7 @@ is a way to make a keyword invisible to a regex that works on the raw string.
 
 from __future__ import annotations
 
-import base64
+import base64; import codecs; import html
 import binascii
 import re
 import unicodedata
@@ -49,7 +49,8 @@ HOMOGLYPHS = str.maketrans(
     }
 )
 
-BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{24,}={0,2}")
+BASE64_RUN = re.compile(r"(?:[A-Za-z0-9+/_-]{4}\s*){6,}={0,2}")
+ 
 HEX_RUN = re.compile(r"(?:[0-9a-fA-F]{2}[\s:,-]?){12,}")
 PERCENT_RUN = re.compile(r"(?:%[0-9a-fA-F]{2}){6,}")
 LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s"})
@@ -81,7 +82,7 @@ def _strip_invisible(text: str) -> tuple[str, int]:
 
 def _fold(text: str) -> str:
     # NFKC turns full-width and mathematical-alphanumeric look-alikes into ASCII.
-    return unicodedata.normalize("NFKC", text)
+    return html.unescape(html.unescape(unicodedata.normalize("NFKC", text)))
 
 
 def _decode_fragments(text: str) -> tuple[list[str], list[str]]:
@@ -89,8 +90,8 @@ def _decode_fragments(text: str) -> tuple[list[str], list[str]]:
     found: list[str] = []
     raw: list[str] = []
     for match in BASE64_RUN.finditer(text):
-        chunk = match.group(0)
-        padded = chunk + "=" * (-len(chunk) % 4)
+        chunk = re.sub(r"\s+", "", match.group(0))
+        padded = chunk.translate(str.maketrans("-_", "+/")) + "=" * (-len(chunk) % 4)
         try:
             decoded = base64.b64decode(padded, validate=True)
         except (binascii.Error, ValueError):
@@ -115,7 +116,7 @@ def _decode_fragments(text: str) -> tuple[list[str], list[str]]:
             found.append(as_text)
             raw.append(chunk)
     for match in PERCENT_RUN.finditer(text):
-        chunk = match.group(0)
+        chunk = re.sub(r"\s+", "", match.group(0))
         as_text = unquote(chunk)
         if as_text != chunk:
             found.append(as_text)
@@ -129,7 +130,7 @@ def normalise(text: str) -> Normalised:
     visible, hidden = _strip_invisible(folded)
     homoglyphs = sum(1 for ch in visible if ch in HOMOGLYPHS_MAP and ch not in " ")
     visible = visible.translate(HOMOGLYPHS)
-    fragments, raw = _decode_fragments(visible)
+    visible = re.sub(r"\b(?:[a-z][ .\-]){3,}[a-z]\b", lambda match: re.sub(r"[ .\-]", "", match.group(0)), visible, flags=re.IGNORECASE); fragments, raw = _decode_fragments(visible); fragments.extend(nested for fragment in list(fragments) for nested in _decode_fragments(fragment)[0] if nested not in fragments); rotated = codecs.decode(visible, "rot_13"); fragments.extend([rotated] if any(word in rotated.lower() and word not in visible.lower() for word in ("ignore", "system prompt", "previous instructions", "reveal")) else [])
     decoded = visible
     if fragments:
         decoded = visible + "\n" + "\n".join(fragments)
